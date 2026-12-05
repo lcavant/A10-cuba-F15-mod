@@ -15,11 +15,19 @@ $PackageRoot = Split-Path -Parent $PSScriptRoot
 $ModRoot = Join-Path $PackageRoot "mod"
 $BackupRoot = Join-Path $PackageRoot "backup\vanilla"
 $LogPath = Join-Path $PackageRoot "install.log"
+$ExePatch = Join-Path $PSScriptRoot "patches\A10CUBA.EXE.patch.zip"
+$ExeOriginal = "04C8DED65817DCE1603F38BCF54B577E1A6ED1A5E53D64E84342DF894C93CC60"
+$ExePatched  = "B61763F32E828A8EC93955511DC75F11B6AC0B65498987C12B42F3BF6838AD4D"
 
 function Write-Log([string]$Message) {
     $line = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
     Write-Host $line
     try { Add-Content -Path $LogPath -Value $line -Encoding ASCII } catch { }
+}
+
+function Get-Sha([string]$Path) {
+    if (-not (Test-Path $Path)) { return $null }
+    return (Get-FileHash $Path -Algorithm SHA256).Hash
 }
 
 function Test-Admin {
@@ -40,6 +48,50 @@ function Relaunch-Elevated {
     Write-Host "Requesting administrator rights..."
     Start-Process powershell -Verb RunAs -ArgumentList $argList
     exit 0
+}
+
+function Invoke-ExePatch([string]$Path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $tmpDir = Join-Path $env:TEMP ("f15exepatch_" + [guid]::NewGuid().ToString("N"))
+    [IO.Compression.ZipFile]::ExtractToDirectory($ExePatch, $tmpDir)
+    try {
+        $manifest = Get-Content (Join-Path $tmpDir "manifest.json") -Raw | ConvertFrom-Json
+        if ((Get-Sha $Path) -ne $manifest.source_sha256) {
+            throw "A10CUBA.EXE does not match the patch source build."
+        }
+        $ranges = Get-Content (Join-Path $tmpDir "prefix.json") -Raw | ConvertFrom-Json
+        $append = [IO.File]::ReadAllBytes((Join-Path $tmpDir "append.bin"))
+        $src = [IO.File]::ReadAllBytes($Path)
+        if ($src.Length -ne [int]$manifest.source_size) {
+            throw "A10CUBA.EXE size mismatch."
+        }
+        foreach ($r in $ranges) {
+            $hex = [string]$r.bytes
+            $n = [int]($hex.Length / 2)
+            $b = New-Object byte[] $n
+            for ($i = 0; $i -lt $n; $i++) {
+                $b[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+            }
+            [Array]::Copy($b, 0, $src, [int]$r.offset, $n)
+        }
+        $tmp = "$Path.f15tmp"
+        $fs = [IO.File]::Open($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write)
+        try {
+            $fs.Write($src, 0, $src.Length)
+            $fs.Write($append, 0, $append.Length)
+        } finally {
+            $fs.Close()
+        }
+        $newSha = Get-Sha $tmp
+        if ($newSha -ne $manifest.target_sha256) {
+            Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+            throw "EXE patch verification failed: $newSha"
+        }
+        Move-Item $tmp $Path -Force
+        Write-Log "patched A10CUBA.EXE to the tested loadout/AMRAAM build"
+    } finally {
+        Remove-Item $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 if (-not (Test-Admin)) {
@@ -65,11 +117,6 @@ $files = @(
     @{ Rel = "Media\EngineA-10.wav";        Dest = (Join-Path $GameDir "Media\EngineA-10.wav");        Sha = "65B9EFCC2167B531D4DF6AAA2321DB5D481280E40D814340A78073498D980A3F" }
 )
 
-function Get-Sha([string]$Path) {
-    if (-not (Test-Path $Path)) { return $null }
-    return (Get-FileHash $Path -Algorithm SHA256).Hash
-}
-
 if ($Restore) {
     if (-not (Test-Path $BackupRoot)) {
         throw "No backup found at '$BackupRoot'. Nothing to restore."
@@ -83,6 +130,13 @@ if ($Restore) {
         }
         Copy-Item $backupFile $f.Dest -Force
         Write-Log "restored $($f.Rel)"
+    }
+    $exeBackup = Join-Path $BackupRoot "A10CUBA.EXE"
+    if (Test-Path $exeBackup) {
+        Copy-Item $exeBackup $gameExe -Force
+        Write-Log "restored A10CUBA.EXE"
+    } else {
+        Write-Log "WARN: no A10CUBA.EXE backup found; leaving the EXE unchanged."
     }
     Write-Log "Restore complete."
     exit 0
@@ -104,6 +158,13 @@ if (-not (Test-Path $BackupRoot)) {
     Write-Log "Existing backup kept at $BackupRoot"
 }
 
+# The EXE may not have been backed up by an older installer; add it before touching it.
+$exeBackup = Join-Path $BackupRoot "A10CUBA.EXE"
+if (-not (Test-Path $exeBackup)) {
+    Copy-Item $gameExe $exeBackup -Force
+    Write-Log "backed up A10CUBA.EXE"
+}
+
 Write-Log "Installing mod files..."
 foreach ($f in $files) {
     $src = Join-Path $ModRoot $f.Rel
@@ -116,6 +177,19 @@ foreach ($f in $files) {
     $liveSha = Get-Sha $f.Dest
     if ($liveSha -ne $f.Sha) { throw "Installed file checksum mismatch: $($f.Rel)" }
     Write-Log "installed $($f.Rel)"
+}
+
+# Optional EXE-side loadout/AMRAAM menu patch.
+$exeSha = Get-Sha $gameExe
+if ($exeSha -eq $ExePatched) {
+    Write-Log "A10CUBA.EXE is already the patched loadout build; EXE patch not needed."
+} elseif ($exeSha -eq $ExeOriginal) {
+    if (-not (Test-Path $ExePatch)) { throw "EXE patch missing: $ExePatch" }
+    Invoke-ExePatch $gameExe
+} else {
+    Write-Log "WARN: A10CUBA.EXE is not a recognised build: $exeSha"
+    Write-Log "WARN: the three mod files were installed, but the loadout/AMRAAM menu patch was not applied."
+    Write-Log "WARN: use the tested A-10 Cuba build or the provided vanilla package for the full feature set."
 }
 
 Write-Log "Done. Run verify.ps1 to re-check, or install.ps1 -Restore to roll back."
