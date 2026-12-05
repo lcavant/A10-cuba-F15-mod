@@ -16,6 +16,7 @@ $ModRoot = Join-Path $PackageRoot "mod"
 $BackupRoot = Join-Path $PackageRoot "backup\vanilla"
 $LogPath = Join-Path $PackageRoot "install.log"
 $ExePatch = Join-Path $PSScriptRoot "patches\A10CUBA.EXE.patch.zip"
+$BundledExe = Join-Path $ModRoot "A10CUBA.EXE"
 $ExeOriginal = "04C8DED65817DCE1603F38BCF54B577E1A6ED1A5E53D64E84342DF894C93CC60"
 $ExePatched  = "B61763F32E828A8EC93955511DC75F11B6AC0B65498987C12B42F3BF6838AD4D"
 
@@ -179,17 +180,34 @@ foreach ($f in $files) {
     Write-Log "installed $($f.Rel)"
 }
 
-# Optional EXE-side loadout/AMRAAM menu patch.
+# EXE-side loadout/AMRAAM menu patch.
 $exeSha = Get-Sha $gameExe
 if ($exeSha -eq $ExePatched) {
     Write-Log "A10CUBA.EXE is already the patched loadout build; EXE patch not needed."
 } elseif ($exeSha -eq $ExeOriginal) {
-    if (-not (Test-Path $ExePatch)) { throw "EXE patch missing: $ExePatch" }
-    Invoke-ExePatch $gameExe
+    if (Test-Path $ExePatch) {
+        Invoke-ExePatch $gameExe
+    } elseif (Test-Path $BundledExe) {
+        $bundleSha = Get-Sha $BundledExe
+        if ($bundleSha -ne $ExePatched) { throw "Bundled A10CUBA.EXE checksum mismatch: $bundleSha" }
+        Copy-Item $BundledExe $gameExe -Force
+        if ((Get-Sha $gameExe) -ne $ExePatched) { throw "Bundled EXE install failed verification." }
+        Write-Log "installed the bundled A10CUBA.EXE (tested loadout build)"
+    } else {
+        Write-Log "WARN: no EXE patch or bundled EXE found; loadout menu patch not applied."
+    }
 } else {
-    Write-Log "WARN: A10CUBA.EXE is not a recognised build: $exeSha"
-    Write-Log "WARN: the three mod files were installed, but the loadout/AMRAAM menu patch was not applied."
-    Write-Log "WARN: use the tested A-10 Cuba build or the provided vanilla package for the full feature set."
+    if (Test-Path $BundledExe) {
+        $bundleSha = Get-Sha $BundledExe
+        if ($bundleSha -ne $ExePatched) { throw "Bundled A10CUBA.EXE checksum mismatch: $bundleSha" }
+        Copy-Item $BundledExe $gameExe -Force
+        if ((Get-Sha $gameExe) -ne $ExePatched) { throw "Bundled EXE install failed verification." }
+        Write-Log "replaced unrecognised A10CUBA.EXE with the tested loadout build"
+    } else {
+        Write-Log "WARN: A10CUBA.EXE is not a recognised build: $exeSha"
+        Write-Log "WARN: the three mod files were installed, but the loadout/AMRAAM menu patch was not applied."
+        Write-Log "WARN: use the tested A-10 Cuba build or the provided vanilla package for the full feature set."
+    }
 }
 
 Write-Log "Done. Run verify.ps1 to re-check, or install.ps1 -Restore to roll back."
