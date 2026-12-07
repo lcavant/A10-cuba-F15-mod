@@ -1,4 +1,4 @@
-# F-15 Mod V1 installer for A-10 Cuba
+# F-15 Mod V1.2 installer for A-10 Cuba
 # Usage:
 #   .\install.ps1
 #   .\install.ps1 -GameDir "D:\Games\A-10 Cuba"
@@ -100,7 +100,7 @@ if (-not (Test-Admin)) {
 }
 
 $GameDir = [IO.Path]::GetFullPath($GameDir.TrimEnd('\'))
-Write-Log "F-15 Mod V1 installer"
+Write-Log "F-15 Mod V1.2 installer"
 Write-Log "Game directory: $GameDir"
 
 $gameExe = Join-Path $GameDir "A10CUBA.EXE"
@@ -113,7 +113,7 @@ if (Get-Process A10CUBA -ErrorAction SilentlyContinue) {
 }
 
 $files = @(
-    @{ Rel = "A10SIM.DLL";                  Dest = (Join-Path $GameDir "A10SIM.DLL");                  Sha = "63CFAFB905516B5F4905DAD2311763410ACCA57B162E307BB930BBD4AE0DB643" },
+    @{ Rel = "A10SIM.DLL";                  Dest = (Join-Path $GameDir "A10SIM.DLL");                  Sha = "B657FB9AC659A6B35003230721FC64EBE4B991EC41FC4766387C24163E97939E" },
     @{ Rel = "Missions\CubaModels.db";      Dest = (Join-Path $GameDir "Missions\CubaModels.db");      Sha = "13C98DBC677AE877D346005C268EB3CBEE46674200A6C28F87AC2683F0A449C8" },
     @{ Rel = "Media\EngineA-10.wav";        Dest = (Join-Path $GameDir "Media\EngineA-10.wav");        Sha = "65B9EFCC2167B531D4DF6AAA2321DB5D481280E40D814340A78073498D980A3F" }
 )
